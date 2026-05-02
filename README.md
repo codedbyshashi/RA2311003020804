@@ -135,27 +135,27 @@ Deliberately triggers a controlled `500` failure to verify that `GlobalFaultHand
 ## Screenshots
 
 ### Health Check — `GET /test`
-![Test API](./resources/pics/test.png)
+![Test API](./pics/test.png)
 
 ---
 
 ### Scheduler Output — `GET /scheduler/D01`
-![Scheduler Output](./resources/pics/scheduler.png)
+![Scheduler Output](./pics/scheduler.png)
 
 ---
 
 ### Scheduler Output — `GET /scheduler/D02`
-![Scheduler Output 2](./resources/pics/scheduler2.png)
+![Scheduler Output 2](./pics/scheduler2.png)
 
 ---
 
 ### Error Handling — `GET /error`
-![Error Handling](./resources/pics/errorHandling.png)
+![Error Handling](./pics/errorHandling.png)
 
 ---
 
 ### Invalid Depot — `GET /scheduler/D99`
-![Invalid Depot](./resources/pics/invalidDepot.png)
+![Invalid Depot](./pics/invalidDepot.png)
 
 ---
 
