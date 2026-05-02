@@ -1,7 +1,6 @@
-# EvalCore Backend
+# EvalCore — Spring Boot Backend
 
-**Author:** Kota Shashidhar Reddy  
-**Roll No:** RA2311003020804  
+**Author:** Kota Shashidhar Reddy &nbsp;|&nbsp; **Roll No:** RA2311003020804  
 **GitHub:** [codedbyshashi](https://github.com/codedbyshashi)
 
 ---
@@ -9,7 +8,20 @@
 ## Overview
 
 EvalCore is a production-grade Spring Boot backend built for a campus hiring evaluation.  
-It features a fully asynchronous structured logging middleware, a 0/1 Knapsack vehicle scheduling optimiser, and clean layered architecture.
+It demonstrates clean layered architecture, a fully asynchronous structured logging middleware, a 0/1 Knapsack vehicle scheduling optimiser, and centralised exception handling.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Runtime | Java 17 |
+| Framework | Spring Boot 3 |
+| Build | Maven 3.8+ |
+| HTTP Client | Spring `RestTemplate` |
+| Async Execution | `ThreadPoolTaskExecutor` (Spring) |
+| Logging | SLF4J + custom `TraceLogger` middleware |
 
 ---
 
@@ -18,12 +30,12 @@ It features a fully asynchronous structured logging middleware, a 0/1 Knapsack v
 ```
 src/main/java/com/shashi/evalcore/
 ├── config/
-│   ├── AppBeans.java             ← RestTemplate + async executor beans
-│   └── ExternalApiConfig.java    ← All external API coordinates
+│   ├── AppBeans.java              ← RestTemplate + async executor beans
+│   └── ExternalApiConfig.java     ← External API coordinates (base URL, endpoints)
 ├── middleware/
-│   ├── TraceLogger.java          ← Public log(stack, level, pkg, msg) API
-│   ├── TokenVault.java           ← Auth token cache (thread-safe)
-│   └── LogDispatcher.java        ← Async HTTP dispatch with retry + back-off
+│   ├── TraceLogger.java           ← Public log(stack, level, pkg, msg) API
+│   ├── TokenVault.java            ← Thread-safe auth token cache with 401 recovery
+│   └── LogDispatcher.java         ← Async HTTP dispatch with retry + exponential back-off
 ├── exception/
 │   ├── EvalCoreException.java
 │   ├── InvalidLogAttributeException.java
@@ -33,86 +45,39 @@ src/main/java/com/shashi/evalcore/
 │   ├── AuthCredentials.java
 │   └── SchedulerResult.java
 ├── controller/
-│   ├── PingController.java       ← /test, /error, /db-check
-│   └── VehicleSchedulerController.java  ← /scheduler/{depotId}
+│   ├── PingController.java        ← GET /test, GET /error
+│   └── VehicleSchedulerController.java  ← GET /scheduler/{depotId}
 ├── service/
 │   ├── VehicleSchedulerService.java
-│   ├── KnapsackEngine.java       ← Pure 0/1 DP, O(n×W)
+│   ├── KnapsackEngine.java        ← Pure 0/1 DP, O(n × W)
 │   └── dto/
 │       ├── DepotDto.java
 │       └── VehicleTaskDto.java
 ├── repository/
-│   └── DepotVehicleRepository.java  ← Mock data store
+│   └── DepotVehicleRepository.java  ← Mock in-memory data store
 ├── handler/
-│   └── GlobalFaultHandler.java   ← Centralised exception → JSON mapping
+│   └── GlobalFaultHandler.java    ← Centralised exception → structured JSON mapping
 └── EvalCoreApplication.java
 ```
 
 ---
 
-## Setup & Running
+## Features
 
-### Prerequisites
-- Java 17+
-- Maven 3.8+
-
-### Steps
-
-```bash
-# 1. Clone / navigate to project root
-cd RA2311003020804
-
-# 2. Build
-mvn clean package -DskipTests
-
-# 3. Run
-mvn spring-boot:run
-```
-
-The server starts on **http://localhost:8080**
+- **Asynchronous Logging Middleware** — every request is traced and dispatched to an external Logs API on a dedicated thread pool, without blocking the HTTP response.
+- **Token-Based Auth** — `TokenVault` handles credential resolution, bearer token caching, and automatic re-authentication on 401, with double-checked locking for thread safety.
+- **0/1 Knapsack Scheduler** — `KnapsackEngine` runs classic bottom-up DP (`O(n × W)`) to select the optimal subset of vehicle tasks that maximise impact within mechanic-hour capacity.
+- **Centralised Error Handling** — `GlobalFaultHandler` maps all exceptions to a consistent JSON error envelope with HTTP status codes.
+- **Structured Trace Logs** — `TraceLogger` validates every log attribute against strict allow-lists before local echo and async external dispatch.
 
 ---
 
-## How Logging Works
+## API Endpoints
 
-Every API request passes through `TraceLogger`, which:
+### `GET /test`
+Health check. Verifies the server is up and the logging pipeline is reachable.
 
-1. **Validates** the `stack`, `level`, and `package` against strict allow-lists
-2. **Echoes** to the local SLF4J logger (visible in console immediately)
-3. **Delegates** to `LogDispatcher` which runs on a dedicated `log-dispatch-*` thread pool
-4. **Dispatches** the payload to the external Logs API with:
-   - A unique UUID `requestId`
-   - An ISO-8601 `timestamp`
-   - Bearer auth token (from `TokenVault` cache)
-   - Up to **2 retries** with exponential back-off (300ms → 600ms)
-   - Automatic token re-fetch on 401
-
-```
-Controller calls:
-  tracer.log("backend", "info", "controller", "GET /test received")
-
-TraceLogger validates → logs locally → calls LogDispatcher.dispatchAsync()
-
-LogDispatcher (async thread):
-  TokenVault.acquireToken() → POST /logs with Bearer token
-  On failure: retry (up to 2×) with 300ms/600ms back-off
-  On 401: invalidate token → re-authenticate → retry once
-```
-
-### Valid Attribute Values
-
-| Attribute | Allowed Values |
-|-----------|---------------|
-| `stack`   | `backend` |
-| `level`   | `debug`, `info`, `warn`, `error`, `fatal` |
-| `package` | `controller`, `service`, `repository`, `handler`, `route`, `db`, `cache`, `domain` |
-
----
-
-## API Reference
-
-### GET /test
-Health check.
+**Response `200 OK`:**
 ```json
 {
   "status": "UP",
@@ -123,8 +88,38 @@ Health check.
 
 ---
 
-### GET /error
-Simulates a controlled 500 failure to verify error handling.
+### `GET /scheduler/{depotId}`
+Runs the 0/1 Knapsack optimiser for the given depot. Valid depot IDs: `D01`, `D02`, `D03`.  
+Returns the optimal vehicle subset that maximises impact within the depot's mechanic-hour capacity.
+
+**Example — `GET /scheduler/D01` — Response `200 OK`:**
+```json
+{
+  "depotId": "D01",
+  "selectedVehicles": ["V-102", "V-103", "V-105"],
+  "totalMechanicHoursUsed": 10,
+  "totalImpact": 22,
+  "capacityLimit": 12
+}
+```
+
+**Invalid depot — `GET /scheduler/D99` — Response `404 Not Found`:**
+```json
+{
+  "timestamp": "2024-05-08T10:00:03Z",
+  "status": 404,
+  "error": "Not Found",
+  "detail": "Depot not found: D99",
+  "path": "/scheduler/D99"
+}
+```
+
+---
+
+### `GET /error`
+Deliberately triggers a controlled `500` failure to verify that `GlobalFaultHandler` produces a well-formed error envelope.
+
+**Response `500 Internal Server Error`:**
 ```json
 {
   "timestamp": "2024-05-08T10:00:01Z",
@@ -137,95 +132,128 @@ Simulates a controlled 500 failure to verify error handling.
 
 ---
 
-### GET /db-check
-Simulates a database connectivity probe.
-```json
-{
-  "dbStatus": "CONNECTED",
-  "pingMs": 80,
-  "timestamp": "2024-05-08T10:00:02Z"
-}
+## Screenshots
+
+### Health Check — `GET /test`
+![Test API](resources/pics/test.png)
+
+---
+
+### Scheduler Output — `GET /scheduler/D01`
+![Scheduler Output](resources/pics/scheduler.png)
+
+---
+
+### Scheduler Output — `GET /scheduler/D02`
+![Scheduler Output 2](resources/pics/scheduler2.png)
+
+---
+
+### Error Handling — `GET /error`
+![Error Handling](resources/pics/errorHandling.png)
+
+---
+
+### Invalid Depot — `GET /scheduler/D99`
+![Invalid Depot](resources/pics/invalidDepot.png)
+
+---
+
+## Logging Middleware
+
+Every API call passes through the `TraceLogger → LogDispatcher → TokenVault` pipeline.
+
+### How It Works
+
+```
+Controller calls:
+  tracer.log("backend", "info", "controller", "GET /test received")
+
+TraceLogger:
+  1. Validates stack / level / package against strict allow-lists
+  2. Echoes to local SLF4J logger (visible in console immediately)
+  3. Delegates to LogDispatcher.dispatchAsync() — non-blocking
+
+LogDispatcher (dedicated thread pool):
+  TokenVault.acquireToken()
+    → If no token cached: resolve credentials → POST /auth → cache token
+  POST /logs with Bearer token + UUID requestId + ISO-8601 timestamp
+  On failure: retry up to 2× with exponential back-off (300 ms → 600 ms)
+  On 401: invalidate token → re-authenticate → retry once
+```
+
+### Valid Attribute Values
+
+| Attribute | Allowed Values |
+|---|---|
+| `stack` | `backend` |
+| `level` | `debug`, `info`, `warn`, `error`, `fatal` |
+| `package` | `controller`, `service`, `repository`, `handler`, `route`, `db`, `cache`, `domain` |
+
+Any value outside these sets throws `InvalidLogAttributeException` and returns `400 Bad Request`.
+
+### Sample Console Trace
+
+```
+[TRACE] stack=backend level=info  package=controller  | GET /scheduler/D01 — received scheduling request
+[TRACE] stack=backend level=debug package=repository  | Querying depot record for depotId=D01
+[TRACE] stack=backend level=info  package=db          | Depot loaded: name=Northern Hub capacity=12h
+[TRACE] stack=backend level=debug package=repository  | Fetching vehicle tasks for depotId=D01
+[TRACE] stack=backend level=info  package=service     | Running 0/1 Knapsack DP — tasks=5 capacity=12h
+[TRACE] stack=backend level=info  package=service     | Scheduling complete — selected=3 hoursUsed=10/12 impact=22
+[LogDispatcher] Log accepted. requestId=a3c1f8b2-... status=200 OK
 ```
 
 ---
 
-### GET /scheduler/{depotId}
-Runs the 0/1 Knapsack optimiser for a depot. Valid IDs: `D01`, `D02`, `D03`.
+## Known Limitations
 
-**Example: GET /scheduler/D01**
-```json
-{
-  "depotId": "D01",
-  "selectedVehicles": ["V-102", "V-103", "V-105"],
-  "totalMechanicHoursUsed": 10,
-  "totalImpact": 22,
-  "capacityLimit": 12
-}
+### External Logging API — Credential Registration
+
+The external Logs API requires a `clientID` and `clientSecret` that are issued **once** via `POST /register`.
+
+- On **first run**, `TokenVault` calls `/register` with the candidate's details and prints the credentials to the console. These must be saved to `application.properties`.
+- If registration is called again for the same candidate, the API returns **`409 Conflict`** — this is expected behaviour, not a bug.
+- The token retry and fallback logic handles this correctly: on a 409 the server instructs you to add the stored credentials to `application.properties` and restart. Once set, the app skips `/register` entirely and goes straight to `/auth`.
+
+**Configuration path:**
+```properties
+candidate.client-id=<your-clientID>
+candidate.client-secret=<your-clientSecret>
 ```
+
+> No credentials or secrets are hardcoded in any Java source file.
 
 ---
 
-## Sample Console Logs
+## How to Run
 
-```
-[INFO ] [TRACE] stack=backend level=info package=controller | GET /scheduler/D01 — received scheduling request
-[INFO ] [TRACE] stack=backend level=debug package=route | Routing depotId=D01 to VehicleSchedulerService
-[INFO ] [TRACE] stack=backend level=info package=service | Starting vehicle scheduling for depotId=D01
-[INFO ] [TRACE] stack=backend level=debug package=repository | Querying depot record for depotId=D01
-[INFO ] [TRACE] stack=backend level=info package=db | Depot loaded: name=Northern Hub capacity=12h
-[INFO ] [TRACE] stack=backend level=debug package=repository | Fetching vehicle tasks for depotId=D01
-[INFO ] [TRACE] stack=backend level=info package=service | Loaded 5 candidate tasks for depot=Northern Hub
-[INFO ] [TRACE] stack=backend level=info package=service | Running 0/1 Knapsack DP — tasks=5 capacity=12h
-[INFO ] [TRACE] stack=backend level=info package=service | Scheduling complete for depotId=D01 | selected=3 tasks | hoursUsed=10/12 | totalImpact=22
-[INFO ] [TRACE] stack=backend level=info package=controller | GET /scheduler/D01 — returning 3 scheduled tasks | impact=22 | hoursUsed=10/12
-[INFO ] [LogDispatcher] Log accepted. requestId=a3c1f8b2-... status=200 OK
-```
+### Prerequisites
+- Java 17+
+- Maven 3.8+
 
----
+### Steps
 
-## Screenshots Instructions
+```bash
+# 1. Navigate to the project root
+cd RA2311003020804
 
-Use any REST client (curl, Postman, Insomnia, Bruno):
+# 2. Build
+mvn clean package -DskipTests
 
-1. **Healthy response:**
-   ```
-   curl -X GET http://localhost:8080/test
-   ```
-   Screenshot: response body + `200 OK` status + response time in ms.
-
-2. **Error simulation:**
-   ```
-   curl -X GET http://localhost:8080/error
-   ```
-   Screenshot: `500` status + JSON error envelope.
-
-3. **Scheduler optimisation:**
-   ```
-   curl -X GET http://localhost:8080/scheduler/D01
-   curl -X GET http://localhost:8080/scheduler/D02
-   curl -X GET http://localhost:8080/scheduler/D03
-   ```
-   Screenshot: selected vehicles + impact scores + response time.
-
-4. **Invalid depot (404):**
-   ```
-   curl -X GET http://localhost:8080/scheduler/D99
-   ```
-   Screenshot: `404` error envelope from `GlobalFaultHandler`.
-
-5. **Console log panel** showing `[TRACE]` entries for each request.
-
----
-
-## Configuration
-
-All externally-configurable values live in `src/main/resources/application.yml`:
-
-```yaml
-eval.api.base-url: http://20.244.56.144/evaluation-service
-candidate.email: kk8445@srmist.edu.in
-candidate.roll-no: RA2311003020804
-logging-dispatch.core-pool-size: 2
+# 3. Run
+mvn spring-boot:run
 ```
 
-No tokens, secrets, or credentials are hardcoded anywhere in Java source.
+The server starts on **`http://localhost:8080`**.
+
+### Quick Smoke Test
+
+```bash
+curl http://localhost:8080/test
+curl http://localhost:8080/scheduler/D01
+curl http://localhost:8080/scheduler/D02
+curl http://localhost:8080/scheduler/D03
+curl http://localhost:8080/error
+curl http://localhost:8080/scheduler/D99
+```
