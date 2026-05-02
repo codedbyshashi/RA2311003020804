@@ -7,8 +7,8 @@
 
 ## Overview
 
-EvalCore is a production-grade Spring Boot backend built for a campus hiring evaluation.  
-It demonstrates clean layered architecture, a fully asynchronous structured logging middleware, a 0/1 Knapsack vehicle scheduling optimiser, and centralised exception handling.
+EvalCore is a Spring Boot backend built for a campus hiring evaluation.  
+It focuses on building a clean backend with logging, scheduling, and proper error handling.
 
 ---
 
@@ -75,7 +75,7 @@ src/main/java/com/shashi/evalcore/
 ## API Endpoints
 
 ### `GET /test`
-Health check. Verifies the server is up and the logging pipeline is reachable.
+Health check to verify the server is running.
 
 **Response `200 OK`:**
 ```json
@@ -212,11 +212,13 @@ Any value outside these sets throws `InvalidLogAttributeException` and returns `
 
 The external Logs API requires a `clientID` and `clientSecret` that are issued **once** via `POST /register`.
 
-- On **first run**, `TokenVault` calls `/register` with the candidate's details and prints the credentials to the console. These must be saved to `application.properties`.
-- If registration is called again for the same candidate, the API returns **`409 Conflict`** — this is expected behaviour, not a bug.
-- The token retry and fallback logic handles this correctly: on a 409 the server instructs you to add the stored credentials to `application.properties` and restart. Once set, the app skips `/register` entirely and goes straight to `/auth`.
+- On **first run**, `TokenVault` calls `/register` with the candidate's details and prints the credentials to the console. These must be saved to `application.properties` before the next run.
+- If `/register` is called again for the same candidate, the API returns **`409 Conflict`**. This is expected — it means the candidate is already registered. It is not a bug.
+- Once valid credentials are added to `application.properties`, the app skips `/register` entirely and goes straight to `/auth` to get a bearer token.
+- The async dispatch, retry logic (up to 2× with 300 ms / 600 ms back-off), and 401 token refresh are all implemented correctly.
+- **If credentials are missing or the external API is unreachable**, logs will not be sent externally. Local console tracing (`[TRACE]` lines) still works — the internal logging pipeline is functional.
 
-**Configuration path:**
+**Add credentials here:**
 ```properties
 candidate.client-id=<your-clientID>
 candidate.client-secret=<your-clientSecret>
@@ -245,15 +247,15 @@ mvn clean package -DskipTests
 mvn spring-boot:run
 ```
 
-The server starts on **`http://localhost:8080`**.
+The server starts on **`http://localhost:8081`**.
 
 ### Quick Smoke Test
 
 ```bash
-curl http://localhost:8080/test
-curl http://localhost:8080/scheduler/D01
-curl http://localhost:8080/scheduler/D02
-curl http://localhost:8080/scheduler/D03
-curl http://localhost:8080/error
-curl http://localhost:8080/scheduler/D99
+curl http://localhost:8081/test
+curl http://localhost:8081/scheduler/D01
+curl http://localhost:8081/scheduler/D02
+curl http://localhost:8081/scheduler/D03
+curl http://localhost:8081/error
+curl http://localhost:8081/scheduler/D99
 ```
